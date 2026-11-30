@@ -23,6 +23,9 @@ netlify/functions/login.mjs  Comprueba el código de 6 dígitos y abre la sesió
 netlify/functions/api.mjs    Lee y guarda tareas, repetitivas, actas y ajustes en Airtable
 netlify/functions/upload.mjs Sube los adjuntos a Airtable (máx. 4 MB por archivo)
 netlify/functions/ai.mjs     IA opcional con la API de Claude
+netlify/functions/clickup.mjs      Buscar / leer tareas de ClickUp
+netlify/functions/clickup-sync.mjs Recoge los cambios de ClickUp cada 5 min (programada)
+netlify/lib/clickup.mjs            Espejo web ⇄ ClickUp
 netlify/lib/common.mjs       Código compartido
 ```
 
@@ -81,13 +84,31 @@ Las personas se reconocen por su correo de ClickUp, según la tabla `CLICKUP_EMA
 
 El token se saca en ClickUp → avatar → **Settings → Apps → API Token**.
 
+## Espejo con ClickUp
+
+Las tareas que vienen de ClickUp quedan **en espejo**: estado, fechas (inicio y vencimiento), horas estimadas, prioridad, título y persona se copian en los dos sentidos.
+
+- **Panel «En ClickUp»**, solo para el administrador, debajo de la lista de tareas:
+  - muestra las tareas abiertas de ClickUp asignadas a la persona seleccionada, con filtros por vencimiento;
+  - **«+ Agregar»** las mete en el calendario ya vinculadas.
+- **Web → ClickUp:** al guardar, arrastrar o cambiar el estado (también cuando lo cambia el trabajador), el cambio se envía a ClickUp al momento.
+- **ClickUp → web:** los cambios hechos en ClickUp se recogen:
+  - al abrir la web y cada minuto mientras está abierta;
+  - cada 5 minutos con la función programada `clickup-sync`, aunque nadie tenga la web abierta;
+  - o al momento con el botón **«↻ Sincronizar»**.
+- **Si se cambia lo mismo en los dos sitios**, gana el cambio más reciente (campo `Modificada` de Airtable frente a la fecha de actualización de ClickUp).
+- **Estados:** se busca en cada lista de ClickUp el estado equivalente (abierto → Pendiente, en curso → En curso, cerrado/hecho → Hecha). Si la lista no tiene un estado tipo «Incidencia», en ClickUp no se cambia y en la web se mantiene «Incidencia».
+- **Qué no se copia:**
+  - La **descripción** y los **adjuntos** no forman parte del espejo, para no estropear el formato de ClickUp. Usa «↻ Actualizar desde ClickUp» si quieres traer la descripción.
+  - Borrar una tarea en la web **no** la borra en ClickUp.
+
 ## Códigos de acceso
 
 Son los mismos que en la versión de Claude. Se cambian desde la web: **Ajustes → Códigos de acceso**, con el código de administrador. En Airtable se guardan como huellas cifradas, en la tabla `Config`, fila `codigos`. No se pueden leer ni editar a mano.
 
 ## Tablas de Airtable
 
-- **Tareas:** Título, Trabajador, Estado, Prioridad, Desde, Hasta, Horas, Descripción, Adjuntos, Reunión, Repetitiva, ClickUp, Comentario trabajador, Hecha el.
+- **Tareas:** Título, Trabajador, Estado, Prioridad, Desde, Hasta, Horas, Descripción, Adjuntos, Reunión, Repetitiva, ClickUp, Comentario trabajador, Hecha el, Modificada.
 - **Repetitivas:** tareas semanales que se eligen al crear una tarea.
 - **Reuniones:** una fila por fecha con el acta.
 - **Archivos:** almacén temporal de lo que se sube desde la web. Se puede vaciar de vez en cuando.

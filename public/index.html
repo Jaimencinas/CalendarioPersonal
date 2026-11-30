@@ -32,6 +32,7 @@ header.top{background:#fff;border-bottom:1px solid var(--line);position:sticky;t
 .range .sep{color:var(--mute)}
 .btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;cursor:pointer;font-weight:600;font-size:14px}
 .btn:hover{border-color:#bbb}
+a.btn{text-decoration:none;color:inherit;display:inline-flex;align-items:center}
 .btn.icon{padding:6px 10px;font-family:"IBM Plex Mono"}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.primary:hover{filter:brightness(.95)}
@@ -222,6 +223,16 @@ main{display:grid;grid-template-columns:minmax(330px,420px) 1fr;gap:28px;padding
 .chk-btn:hover{border-color:var(--ok);color:var(--ok)}
 .chk-btn.on{background:var(--ok);border-color:var(--ok);color:#fff}
 .chk-btn:disabled{opacity:.5;cursor:progress}
+/* panel En ClickUp */
+.left-col{display:flex;flex-direction:column;gap:28px;min-width:0}
+#cuPanel .card-h h2::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;background:#7b68ee;margin-right:8px;vertical-align:middle}
+.cu-list{max-height:520px;min-height:120px}
+.cu-row{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:12px 22px;border-bottom:2px solid var(--line2)}
+.cu-row .ti{font-weight:600;font-size:15px;line-height:1.25}
+.cu-row .su{color:var(--ink2);font-size:13px;margin-top:3px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.cu-row .in{font-size:12.5px;color:var(--ok);font-weight:700;cursor:pointer;white-space:nowrap}
+.cu-row .btn{padding:6px 12px;font-size:13px;white-space:nowrap}
+.cu-mirror{display:flex;align-items:center;gap:8px;font-size:13px;color:#4b3fa6;background:#f1effd;border:1px solid #dcd7fa;border-radius:6px;padding:7px 12px;margin:-8px 0 16px}
 /* ClickUp */
 .cu-box{background:#eef3fb;border:1px solid #d6e1f3;border-radius:6px;padding:12px}
 .cu-box label{color:#3c5f9e!important}
@@ -312,6 +323,7 @@ main{display:grid;grid-template-columns:minmax(330px,420px) 1fr;gap:28px;padding
 <div class="banner hidden" id="banner"></div>
 
 <main>
+  <div class="left-col">
   <section class="card" aria-label="Tareas">
     <div class="card-h">
       <div><h2 id="listTitle">Tareas</h2><div class="sub" id="listSub"></div></div>
@@ -320,6 +332,19 @@ main{display:grid;grid-template-columns:minmax(330px,420px) 1fr;gap:28px;padding
     <div class="search"><input id="q" placeholder="Buscar tarea, trabajador o descripción"></div>
     <div class="list" id="list"><div class="empty">Cargando tareas…</div></div>
   </section>
+
+  <section class="card hidden" id="cuPanel" aria-label="Tareas en ClickUp">
+    <div class="card-h">
+      <div><h2>En ClickUp</h2><div class="sub" id="cuPanelSub"></div></div>
+      <button class="btn" id="cuPanelSync" title="Traer ahora los cambios hechos en ClickUp">↻ Sincronizar</button>
+    </div>
+    <div class="search">
+      <input id="cuPanelQ" placeholder="Buscar en ClickUp…" autocomplete="off">
+      <div class="cu-filter" id="cuPanelFilter"></div>
+    </div>
+    <div class="list cu-list" id="cuPanelList"><div class="empty">Cargando ClickUp…</div></div>
+  </section>
+  </div>
 
   <div class="right">
     <section class="card">
@@ -724,6 +749,7 @@ function renderDetail(){
       <div><small>Días laborables</small><b class="mono">${wd}</b></div>
     </div>
     ${t.meetingDate?`<div class="hint" style="margin:-8px 0 16px">Acordada en la reunión semanal del ${esc(nice(t.meetingDate))}.</div>`:""}
+    ${t.clickupUrl?`<div class="cu-mirror">🔁 <span>Espejo con ClickUp: estado, fechas, horas, prioridad, título y persona se copian en los dos sentidos.</span></div>`:""}
     <div class="kpis">
       <div class="pct"><div class="big">${fmtN(p)} %</div>
         <div><p>de las <b>${WEEK_HOURS} h semanales</b> de ${esc(w.name)} (${fmtH(wk)} por semana${wd>5?" de media":""}). Ritmo orientativo: <b class="mono">${fmtH(pace)}/día</b>.</p>
@@ -810,8 +836,8 @@ function renderMeetingDetail(box,t,adm){
   box.querySelectorAll("[data-go]").forEach(r=>r.onclick=()=>select(r.dataset.go));
 }
 
-function renderAll(){ renderTabs(); renderWho(); renderList(); renderLoad(); renderGantt(); renderDetail(); }
-function renderData(){ renderList(); renderLoad(); renderGantt(); renderDetail(); }
+function renderAll(){ renderTabs(); renderWho(); renderList(); renderLoad(); renderGantt(); renderDetail(); updateCuPanel(); }
+function renderData(){ renderList(); renderLoad(); renderGantt(); renderDetail(); if(cuPanelVisible()) renderCuPanel(); }
 
 /* ================= RANGE ================= */
 function setWeek(d){ const m=monday(d); S.from=ymd(m); S.to=ymd(addDays(m,4)); syncRange(); }
@@ -1131,6 +1157,74 @@ async function syncFromClickUp(t){
   }catch(e){ toast(e.message||"No se pudo actualizar desde ClickUp"); }
   finally{ const b=$("#dCuSync"); if(b){ b.disabled=false; b.textContent="↻ Actualizar desde ClickUp"; } }
 }
+
+/* ================= PANEL «EN CLICKUP» (bajo la lista de tareas) ================= */
+const CP = { key:null, f:"todas", list:[], ctl:null, timer:null, loading:false };
+function cuPanelVisible(){ return S.role==="admin" && S.clickupEnabled; }
+function updateCuPanel(force){
+  const vis=cuPanelVisible();
+  $("#cuPanel").classList.toggle("hidden", !vis);
+  if(!vis) return;
+  const w = S.worker;
+  const wname = w==="all" ? "todo el equipo" : wById(w).name;
+  $("#cuPanelSub").textContent = `Tareas abiertas asignadas a ${wname}. Al agregarlas quedan en espejo con ClickUp.`;
+  const key = w+"|"+CP.f+"|"+$("#cuPanelQ").value.trim();
+  if(!force && key===CP.key) { renderCuPanel(); return; }
+  CP.key=key; loadCuPanel(force);
+}
+async function loadCuPanel(fresh){
+  const w=S.worker;
+  if(w!=="all" && !Object.values(CLICKUP_PEOPLE).includes(w)){
+    CP.list=[]; CP.list.counts=null; renderCuFilterPanel(null);
+    $("#cuPanelList").innerHTML=`<div class="empty">${esc(wById(w).name)} no tiene usuario en ClickUp.</div>`; return;
+  }
+  if(CP.ctl) CP.ctl.abort(); CP.ctl=new AbortController();
+  if(!CP.list.length) $("#cuPanelList").innerHTML=`<div class="empty">Cargando ClickUp…</div>`;
+  try{
+    CP.list = await VoltaAPI.clickupSearch($("#cuPanelQ").value.trim(), CP.ctl.signal, CP.f, w==="all"?"all":w, fresh);
+    renderCuFilterPanel(CP.list.counts); renderCuPanel();
+  }catch(e){ if(e&&e.name==="AbortError") return; $("#cuPanelList").innerHTML=`<div class="empty" style="color:var(--bad)">${esc(e.message||"No se pudo leer ClickUp")}</div>`; }
+}
+// personas que existen en ClickUp (por correo, ver netlify/lib/common.mjs)
+const CLICKUP_PEOPLE = { angel:"angel", fesp:"fesp", jaime:"jaime" };
+function renderCuFilterPanel(counts){
+  $("#cuPanelFilter").innerHTML = Object.keys(CU_F_LBL).map(k=>`<button type="button" data-f="${k}" class="${CP.f===k?"on":""}">${CU_F_LBL[k]}${counts&&counts[k]!=null?`<span class="n">${counts[k]}</span>`:""}</button>`).join("");
+}
+function renderCuPanel(){
+  const box=$("#cuPanelList"); if(!CP.list) return;
+  const inSys = new Map(S.tasks.filter(t=>t.clickupUrl).map(t=>[cuIdFromUrl(t.clickupUrl), t]));
+  if(!CP.list.length){ box.innerHTML=`<div class="empty">No hay tareas abiertas en ClickUp${CP.f==="todas"?"":" «"+CU_F_LBL[CP.f].toLowerCase()+"»"} para esta selección.</div>`; return; }
+  box.innerHTML = CP.list.map((t,i)=>{
+    const local=inSys.get(t.id);
+    const plazo = t.dateTo ? (t.overdue ? `<span class="cu-late">vencida el ${short(t.dateTo)}</span>` : `hasta ${short(t.dateTo)}`) : "sin fecha";
+    const who = S.worker==="all" && t.worker ? `<span class="dot" style="background:${wById(t.worker).color}"></span>${esc(wById(t.worker).name)} · ` : "";
+    return `<div class="cu-row"><div><div class="ti">${esc(t.title)}</div>
+      <div class="su">${who}${esc([t.folder,t.list].filter(Boolean).join(" › "))} · ${plazo}${t.hours?` · ${fmtH(t.hours)}`:""} · <span class="hint">${esc(t.statusName)}</span></div></div>
+      ${local?`<span class="in" data-open="${esc(local.id)}" title="Ver en el calendario">✓ En el sistema</span>`:`<button class="btn primary" data-add="${i}">+ Agregar</button>`}</div>`;
+  }).join("");
+}
+$("#cuPanelFilter").addEventListener("click",e=>{ const b=e.target.closest("button[data-f]"); if(!b) return; CP.f=b.dataset.f; updateCuPanel(); });
+$("#cuPanelQ").addEventListener("input",()=>{ clearTimeout(CP.timer); CP.timer=setTimeout(()=>updateCuPanel(),350); });
+$("#cuPanelList").addEventListener("click",async e=>{
+  const o=e.target.closest("[data-open]"); if(o){ const t=S.tasks.find(x=>x.id===o.dataset.open); if(t){ if(t.to<S.from||t.from>S.to) setWeek(parse(t.from)); S.sel=null; select(t.id); } return; }
+  const b=e.target.closest("[data-add]"); if(!b) return;
+  const t=CP.list[Number(b.dataset.add)]; if(!t) return;
+  b.disabled=true; b.textContent="Agregando…";
+  try{
+    const r = await VoltaAPI.importClickUp(t.id, t.worker || (S.worker!=="all"?S.worker:null));
+    const miss=[]; if(r.missing&&r.missing.dates) miss.push("fechas"); if(r.missing&&r.missing.hours) miss.push("horas");
+    toast(r.existed ? "Ya estaba en el sistema" : miss.length ? `Agregada. En ClickUp no tenía ${miss.join(" ni ")}: le he puesto unas provisionales, revísalas.` : "✓ Agregada al calendario, en espejo con ClickUp");
+    renderCuPanel();
+    const nt=S.tasks.find(x=>x.id===r.id); if(nt){ if(nt.to<S.from||nt.from>S.to) setWeek(parse(nt.from)); S.sel=null; select(nt.id); }
+  }catch(err){ toast(err.message||"No se pudo agregar"); b.disabled=false; b.textContent="+ Agregar"; }
+});
+$("#cuPanelSync").onclick=async ()=>{
+  const b=$("#cuPanelSync"); b.disabled=true; b.textContent="↻ Sincronizando…";
+  try{ const r=await VoltaAPI.syncClickUp(); toast(r.updated?`${r.updated} tarea(s) actualizada(s) desde ClickUp`:"Todo al día con ClickUp"); }
+  catch(e){ toast(e.message||"No se pudo sincronizar"); }
+  b.disabled=false; b.textContent="↻ Sincronizar"; updateCuPanel(true);
+};
+setInterval(()=>{ if(cuPanelVisible() && document.visibilityState==="visible") updateCuPanel(true); }, 120000);
 
 /* ================= ACCESO CON CÓDIGO =================
    Cada persona entra con su código de 6 dígitos; el del administrador ve todo y crea tareas. */
@@ -1521,11 +1615,13 @@ $("#setSave").onclick=async ()=>{
 window.addEventListener("volta-logout",()=>{ if(S.role){ store.del("tl-session"); S.role=null; S.me=null; S.sel=null; $("#loginOv").classList.remove("hidden"); $("#admErr").textContent="Tu sesión ha caducado. Vuelve a entrar con tu código."; } });
 window.addEventListener("volta-ready",e=>{
   S.clickupEnabled = !!(e.detail && e.detail.clickupEnabled);
+  updateCuPanel();
   $("#banner").classList.add("hidden");
   const ai = e.detail && e.detail.aiEnabled;
   if(!ai){ S.sample=null; $("#aiBtn").classList.add("hidden"); } else { claude.use("sample").then(x=>{ S.sample=x; $("#aiBtn").classList.remove("hidden"); renderDetail(); }); }
   renderDetail();
 });
+window.addEventListener("volta-toast",e=>toast((e.detail&&e.detail.message)||""));
 window.addEventListener("volta-error",e=>{ $("#banner").textContent="No se pudieron cargar los datos: "+((e.detail&&e.detail.message)||"error")+". Se reintentará en un minuto."; $("#banner").classList.remove("hidden"); });
 
 /* ================= ARRANQUE ================= */

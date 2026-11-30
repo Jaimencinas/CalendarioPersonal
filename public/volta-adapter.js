@@ -28,6 +28,7 @@
       body: body ? JSON.stringify(body) : undefined,
     });
     let data = {}; try { data = await res.json(); } catch (e) {}
+    if (data && data.cuWarning) window.dispatchEvent(new CustomEvent("volta-toast", { detail: { message: data.cuWarning } }));
     if (res.status === 401 && name !== "login") { tok.clear(); window.dispatchEvent(new CustomEvent("volta-logout")); }
     if (!res.ok) { const err = new Error(data.error || ("Error " + res.status)); err.status = res.status; err.code = res.status === 403 || res.status === 401 ? "invalid_argument" : res.status === 409 ? "duplicate" : "unavailable"; throw err; }
     return data;
@@ -241,7 +242,13 @@
       const i = state.tasks.findIndex(t => t.id === r.id); if (i >= 0) state.tasks[i] = r.task;
       emit("tasks"); return r.task;
     },
-    clickupSearch: (q, signal, f) => call("clickup?q=" + encodeURIComponent(q || "") + "&f=" + encodeURIComponent(f || "todas"), { signal }).then(r => { const l = r.tasks || []; l.counts = r.counts || null; return l; }),
+    clickupSearch: (q, signal, f, worker, fresh) => call("clickup?q=" + encodeURIComponent(q || "") + "&f=" + encodeURIComponent(f || "todas") + (worker ? "&worker=" + encodeURIComponent(worker) : "") + (fresh ? "&fresh=1" : ""), { signal }).then(r => { const l = r.tasks || []; l.counts = r.counts || null; return l; }),
+    async importClickUp(clickupId, worker) {
+      const r = await call("api", { method: "POST", body: { action: "importClickUp", clickupId, worker } });
+      const i = state.tasks.findIndex(t => t.id === r.id); if (i >= 0) state.tasks[i] = r.task; else state.tasks.push(r.task);
+      emit("tasks"); return r;
+    },
+    async syncClickUp() { const r = await call("api", { method: "POST", body: { action: "syncClickUp" } }); await refresh(); return r; },
     clickupTask: id => call("clickup?id=" + encodeURIComponent(id)).then(r => r.task),
   };
   if (tok.get()) refresh();

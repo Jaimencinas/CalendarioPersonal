@@ -3,6 +3,15 @@ import {
   handler, json, HttpError, requireAuth, listAll, getRecord, createRecord, updateRecord, deleteRecord,
   getConfig, setConfig, codeHash, esc, ENV, T, WORKERS, workerId, STATUS, statusId, PRIO, prioId,
 } from "../lib/common.mjs";
+import { cu, convert, pushToClickUp, pullFromClickUp, cuIdFromUrl } from "../lib/clickup.mjs";
+
+// Tras guardar en Airtable, copia el cambio a ClickUp si la tarea está vinculada. Un fallo aquí no anula el guardado.
+async function mirror(r) {
+  const t = taskOut(r);
+  if (!t.clickupUrl || !ENV.clickupToken) return {};
+  try { const m = await pushToClickUp(t); return m.changed ? { cuSynced: true } : {}; }
+  catch (e) { return { cuWarning: "Guardado en el calendario, pero no se pudo copiar a ClickUp: " + e.message }; }
+}
 
 const att = a => ({ id: a.id, url: a.url, name: a.filename, contentType: a.type || "", size: a.size || 0 });
 
@@ -37,6 +46,9 @@ export default handler(async (req) => {
   if (req.method === "GET") {
     const s = requireAuth(req);
     const isAdmin = s.role === "admin";
+    if (ENV.clickupToken) {
+      try { await Promise.race([pullFromClickUp(), new Promise(r => setTimeout(r, 6000))]); } catch (e) { console.error("pull", e.message); }
+    }
     const taskParams = isAdmin ? {} : { filterByFormula: `{Trabajador}='${esc(WORKERS[s.who] || "-")}'` };
     const [tasks, meets, cfg, tpls] = await Promise.all([
       listAll(T.tasks, taskParams), listAll(T.meet), getConfig(), isAdmin ? listAll(T.tpl) : Promise.resolve([]),
@@ -65,7 +77,7 @@ export default handler(async (req) => {
     const fields = { Estado: STATUS[b.status], "Hecha el": b.status === "hecha" ? (cur.fields?.["Hecha el"] || todayES()) : null };
     if (typeof b.note === "string") fields["Comentario trabajador"] = b.note.slice(0, 2000);
     const r = await updateRecord(T.tasks, cur.id, fields);
-    return json({ id: r.id, task: taskOut(r) });
+    return json({ id: r.id, task: taskOut(r), ...(await mirror(r)) });
   }
 
   requireAuth(req, true);
@@ -82,7 +94,28 @@ export default handler(async (req) => {
         Adjuntos: await attachmentsFor(T.tasks, b.id, t.attachments),
       };
       const r = b.id ? await updateRecord(T.tasks, b.id, fields) : await createRecord(T.tasks, fields);
-      return json({ id: r.id, task: taskOut(r) });
+      return json({ id: r.id, task: taskOut(r), ...(await mirror(r)) });
+    }
+    case "importClickUp": {
+      const cid = String(b.clickupId || "");
+      if (!/^[A-Za-z0-9_-]{3,40}$/.test(cid)) throw new HttpError(400, "Id de ClickUp no válido");
+      const linked = await listAll(T.tasks, { filterByFormula: "NOT({ClickUp}='')" });
+      const dup = linked.find(x => cuIdFromUrl(x.fields.ClickUp) === cid);
+      if (dup) return json({ id: dup.id, task: taskOut(dup), existed: true });
+      const c = convert(await cu(`/task/${encodeURIComponent(cid)}?include_markdown_description=true`), true);
+      const w = c.worker || (WORKERS[b.worker] ? b.worker : null);
+      if (!w) throw new HttpError(400, "Esta tarea de ClickUp no tiene asignada a ninguna persona del calendario.");
+      const today = todayES();
+      let to = c.dateTo || c.dateFrom || null, from = c.dateFrom || null;
+      if (!to) { const d = new Date(today + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + 4); to = d.toISOString().slice(0, 10); }
+      if (!from) from = today <= to ? today : to;
+      if (from > to) from = to;
+      const r = await createRecord(T.tasks, {
+        "Título": c.title.slice(0, 200), Trabajador: WORKERS[w], Estado: STATUS[c.status], Prioridad: PRIO[c.priority],
+        Desde: from, Hasta: to, Horas: c.hours || 2, "Descripción": c.description || "",
+        "Hecha el": c.status === "hecha" ? today : null, ClickUp: c.url,
+      });
+      return json({ id: r.id, task: taskOut(r), missing: { dates: !c.dateTo, hours: !c.hours } });
     }
     case "patchTask": {
       const p = b.fields || {}, fields = {};
@@ -90,8 +123,9 @@ export default handler(async (req) => {
       if ("dateTo" in p) fields.Hasta = date(p.dateTo);
       if ("status" in p) fields.Estado = STATUS[p.status] || STATUS.pend;
       const r = await updateRecord(T.tasks, b.id, fields);
-      return json({ id: r.id, task: taskOut(r) });
+      return json({ id: r.id, task: taskOut(r), ...(await mirror(r)) });
     }
+    case "syncClickUp": return json(await pullFromClickUp({ force: true }));
     case "deleteTask": await deleteRecord(T.tasks, b.id); return json({ ok: true });
     case "saveTemplate": {
       const t = b.template || {};
