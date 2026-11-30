@@ -232,6 +232,9 @@ main{display:grid;grid-template-columns:minmax(330px,420px) 1fr;gap:28px;padding
 .cu-row .su{color:var(--ink2);font-size:13px;margin-top:3px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .cu-row .in{font-size:12.5px;color:var(--ok);font-weight:700;cursor:pointer;white-space:nowrap}
 .cu-row .btn{padding:6px 12px;font-size:13px;white-space:nowrap}
+.cu-people button{display:inline-flex;align-items:center;gap:6px}
+.cu-people button.on{background:var(--ink);border-color:var(--ink)}
+.cu-people .lbl{font-size:12px;color:var(--mute);align-self:center;margin-right:2px;text-transform:uppercase;letter-spacing:.4px}
 .cu-mirror{display:flex;align-items:center;gap:8px;font-size:13px;color:#4b3fa6;background:#f1effd;border:1px solid #dcd7fa;border-radius:6px;padding:7px 12px;margin:-8px 0 16px}
 /* ClickUp */
 .cu-box{background:#eef3fb;border:1px solid #d6e1f3;border-radius:6px;padding:12px}
@@ -339,7 +342,8 @@ main{display:grid;grid-template-columns:minmax(330px,420px) 1fr;gap:28px;padding
       <button class="btn" id="cuPanelSync" title="Traer ahora los cambios hechos en ClickUp">↻ Sincronizar</button>
     </div>
     <div class="search">
-      <input id="cuPanelQ" placeholder="Buscar en ClickUp…" autocomplete="off">
+      <div class="cu-filter cu-people" id="cuPanelPeople"></div>
+      <input id="cuPanelQ" placeholder="Buscar en ClickUp…" autocomplete="off" style="margin-top:10px">
       <div class="cu-filter" id="cuPanelFilter"></div>
     </div>
     <div class="list cu-list" id="cuPanelList"><div class="empty">Cargando ClickUp…</div></div>
@@ -1159,21 +1163,30 @@ async function syncFromClickUp(t){
 }
 
 /* ================= PANEL «EN CLICKUP» (bajo la lista de tareas) ================= */
-const CP = { key:null, f:"todas", list:[], ctl:null, timer:null, loading:false };
+const CP = { key:null, f:"todas", list:[], ctl:null, timer:null, loading:false, person:null, lastTab:null };
 function cuPanelVisible(){ return S.role==="admin" && S.clickupEnabled; }
 function updateCuPanel(force){
   const vis=cuPanelVisible();
   $("#cuPanel").classList.toggle("hidden", !vis);
   if(!vis) return;
-  const w = S.worker;
+  // la persona del panel sigue a la pestaña de arriba, pero se puede cambiar en el propio panel
+  if(CP.lastTab!==S.worker){ CP.lastTab=S.worker; CP.person = S.worker; }
+  const w = CP.person;
+  renderCuPeople();
   const wname = w==="all" ? "todo el equipo" : wById(w).name;
-  $("#cuPanelSub").textContent = `Tareas abiertas asignadas a ${wname}. Al agregarlas quedan en espejo con ClickUp.`;
+  $("#cuPanelSub").textContent = w==="all" ? "Tareas abiertas de todo el equipo en ClickUp. Elige una persona para agregarlas a su calendario."
+    : `Tareas abiertas asignadas a ${wname} en ClickUp. «+ Agregar» la pone en el calendario de ${wname}, en espejo con ClickUp.`;
   const key = w+"|"+CP.f+"|"+$("#cuPanelQ").value.trim();
   if(!force && key===CP.key) { renderCuPanel(); return; }
   CP.key=key; loadCuPanel(force);
 }
+function renderCuPeople(){
+  const opts=[{id:"all",name:"Todos"},...WORKERS];
+  $("#cuPanelPeople").innerHTML = `<span class="lbl">Persona</span>` + opts.map(o=>`<button type="button" data-p="${o.id}" class="${CP.person===o.id?"on":""}">${o.color?`<span class="dot" style="background:${o.color}"></span>`:""}${esc(o.name)}</button>`).join("");
+}
+$("#cuPanelPeople").addEventListener("click",e=>{ const b=e.target.closest("button[data-p]"); if(!b) return; CP.person=b.dataset.p; updateCuPanel(); });
 async function loadCuPanel(fresh){
-  const w=S.worker;
+  const w=CP.person;
   if(w!=="all" && !Object.values(CLICKUP_PEOPLE).includes(w)){
     CP.list=[]; CP.list.counts=null; renderCuFilterPanel(null);
     $("#cuPanelList").innerHTML=`<div class="empty">${esc(wById(w).name)} no tiene usuario en ClickUp.</div>`; return;
@@ -1197,10 +1210,12 @@ function renderCuPanel(){
   box.innerHTML = CP.list.map((t,i)=>{
     const local=inSys.get(t.id);
     const plazo = t.dateTo ? (t.overdue ? `<span class="cu-late">vencida el ${short(t.dateTo)}</span>` : `hasta ${short(t.dateTo)}`) : "sin fecha";
-    const who = S.worker==="all" && t.worker ? `<span class="dot" style="background:${wById(t.worker).color}"></span>${esc(wById(t.worker).name)} · ` : "";
+    const ws = (t.workers&&t.workers.length?t.workers:(t.worker?[t.worker]:[]));
+    const who = CP.person==="all" && ws.length ? ws.map(x=>`<span class="dot" style="background:${wById(x).color}"></span>${esc(wById(x).name)}`).join(", ")+" · " : "";
     return `<div class="cu-row"><div><div class="ti">${esc(t.title)}</div>
       <div class="su">${who}${esc([t.folder,t.list].filter(Boolean).join(" › "))} · ${plazo}${t.hours?` · ${fmtH(t.hours)}`:""} · <span class="hint">${esc(t.statusName)}</span></div></div>
-      ${local?`<span class="in" data-open="${esc(local.id)}" title="Ver en el calendario">✓ En el sistema</span>`:`<button class="btn primary" data-add="${i}">+ Agregar</button>`}</div>`;
+      ${local?`<span class="in" data-open="${esc(local.id)}" title="Ver en el calendario">✓ En el calendario de ${esc(wById(local.worker).name)}</span>`
+        :`<button class="btn primary" data-add="${i}" title="${CP.person==="all"?"Se añadirá a "+esc(ws.length?wById(ws[0]).name:"la persona asignada"):"Se añadirá a "+esc(wById(CP.person).name)}">+ Agregar${CP.person!=="all"?" a "+esc(wById(CP.person).name.split(" ")[0]):""}</button>`}</div>`;
   }).join("");
 }
 $("#cuPanelFilter").addEventListener("click",e=>{ const b=e.target.closest("button[data-f]"); if(!b) return; CP.f=b.dataset.f; updateCuPanel(); });
@@ -1211,9 +1226,9 @@ $("#cuPanelList").addEventListener("click",async e=>{
   const t=CP.list[Number(b.dataset.add)]; if(!t) return;
   b.disabled=true; b.textContent="Agregando…";
   try{
-    const r = await VoltaAPI.importClickUp(t.id, t.worker || (S.worker!=="all"?S.worker:null));
+    const r = await VoltaAPI.importClickUp(t.id, CP.person!=="all" ? CP.person : (t.worker||null));
     const miss=[]; if(r.missing&&r.missing.dates) miss.push("fechas"); if(r.missing&&r.missing.hours) miss.push("horas");
-    toast(r.existed ? "Ya estaba en el sistema" : miss.length ? `Agregada. En ClickUp no tenía ${miss.join(" ni ")}: le he puesto unas provisionales, revísalas.` : "✓ Agregada al calendario, en espejo con ClickUp");
+    toast(r.existed ? `Ya estaba en el calendario de ${wById((S.tasks.find(x=>x.id===r.id)||{}).worker).name}` : miss.length ? `Agregada. En ClickUp no tenía ${miss.join(" ni ")}: le he puesto unas provisionales, revísalas.` : "✓ Agregada al calendario, en espejo con ClickUp");
     renderCuPanel();
     const nt=S.tasks.find(x=>x.id===r.id); if(nt){ if(nt.to<S.from||nt.from>S.to) setWeek(parse(nt.from)); S.sel=null; select(nt.id); }
   }catch(err){ toast(err.message||"No se pudo agregar"); b.disabled=false; b.textContent="+ Agregar"; }

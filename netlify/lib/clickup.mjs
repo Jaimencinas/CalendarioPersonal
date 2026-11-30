@@ -32,6 +32,11 @@ export const dayES = ms => ms ? new Intl.DateTimeFormat("en-CA", { timeZone: "Eu
 // día -> mediodía (hora España aprox.) para que ClickUp lo muestre siempre en el mismo día
 export const msFromDay = d => { if (!d) return null; const [y, m, dd] = d.split("-").map(Number); return Date.UTC(y, m - 1, dd, 11, 0); };
 export const cuIdFromUrl = u => { const m = String(u || "").match(/\/t\/(?:\d+\/)?([A-Za-z0-9_-]+)/); return m ? m[1] : null; };
+export function workersOf(t) {
+  const out = [];
+  for (const a of t.assignees || []) { const w = CLICKUP_EMAILS[String(a.email || "").toLowerCase()]; if (w && WORKERS[w] && !out.includes(w)) out.push(w); }
+  return out;
+}
 export function workerOf(t) {
   for (const a of t.assignees || []) { const w = CLICKUP_EMAILS[String(a.email || "").toLowerCase()]; if (w && WORKERS[w]) return w; }
   return null;
@@ -50,7 +55,7 @@ export function convert(t, full = false) {
     id: t.id, url: t.url || `https://app.clickup.com/t/${t.id}`, title: t.name || "Sin título",
     list: t.list?.name || "", folder: t.folder?.hidden ? "" : (t.folder?.name || ""),
     status: statusOf(t.status), statusName: t.status?.status || "", priority: prioOf(t.priority?.priority),
-    worker: workerOf(t), assignees: (t.assignees || []).map(a => a.username || a.email).filter(Boolean),
+    worker: workerOf(t), workers: workersOf(t), assignees: (t.assignees || []).map(a => a.username || a.email).filter(Boolean),
     dateFrom: dayES(t.start_date), dateTo: dayES(t.due_date),
     hours: t.time_estimate ? Math.round(Number(t.time_estimate) / 36000) / 100 : null,
     description: full ? String(desc).slice(0, 20000) : String(desc).slice(0, 160),
@@ -137,7 +142,8 @@ export async function pullFromClickUp({ force = false } = {}) {
     if (from && from !== f.Desde) upd.Desde = from;
     if (to && to !== f.Hasta) upd.Hasta = to;
     if (c.hours && Math.abs(c.hours - (Number(f.Horas) || 0)) > 0.009) upd.Horas = c.hours;
-    if (c.worker && WORKERS[c.worker] !== f.Trabajador) upd.Trabajador = WORKERS[c.worker];
+    // solo se cambia la persona si la del calendario ya no está asignada en ClickUp
+    if (c.workers.length && !c.workers.includes(workerId(f.Trabajador))) upd.Trabajador = WORKERS[c.worker];
     if (Object.keys(upd).length) { await updateRecord(T.tasks, r.id, upd); n++; }
   }
   return { updated: n, checked: changed.length };

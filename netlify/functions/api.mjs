@@ -103,7 +103,8 @@ export default handler(async (req) => {
       const dup = linked.find(x => cuIdFromUrl(x.fields.ClickUp) === cid);
       if (dup) return json({ id: dup.id, task: taskOut(dup), existed: true });
       const c = convert(await cu(`/task/${encodeURIComponent(cid)}?include_markdown_description=true`), true);
-      const w = c.worker || (WORKERS[b.worker] ? b.worker : null);
+      // se añade a la persona elegida en el filtro; si no se eligió, a la primera asignada en ClickUp
+      const w = WORKERS[b.worker] ? b.worker : c.worker;
       if (!w) throw new HttpError(400, "Esta tarea de ClickUp no tiene asignada a ninguna persona del calendario.");
       const today = todayES();
       let to = c.dateTo || c.dateFrom || null, from = c.dateFrom || null;

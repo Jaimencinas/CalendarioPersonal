@@ -34,7 +34,7 @@ export default handler(async (req) => {
   const f = u.searchParams.get("f") || "todas";
   const today = dayES(Date.now());
   const all = (await allOpen())
-    .filter(t => !worker || (worker === "all" ? !!t.worker : t.worker === worker))
+    .filter(t => !worker || (worker === "all" ? t.workers.length > 0 : t.workers.includes(worker)))
     .filter(t => !words.length || words.every(w => norm([t.title, t.list, t.folder, t.assignees.join(" "), t.description].join(" ")).includes(w)));
   const counts = {
     todas: all.length,
